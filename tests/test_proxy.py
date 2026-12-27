@@ -67,6 +67,8 @@ class Upstream:
                 self.send_response(status)
                 self.send_header("Content-Type", "text/plain")
                 self.send_header("Content-Length", str(len(data)))
+                if self.path.startswith("/private/"):
+                    self.send_header(self.path.split("/")[2], "private")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -107,9 +109,11 @@ def free_port():
         return s.getsockname()[1]
 
 
-def http_request(proxy_port, host, path, method="GET", body=b"", timeout=10):
+def http_request(proxy_port, host, path, method="GET", body=b"", timeout=10, headers=None):
     """Send one request through the proxy; return (status, headers_text, body)."""
     req = f"{method} {path} HTTP/1.1\r\nHost: {host}\r\n"
+    for name, value in (headers or {}).items():
+        req += f"{name}: {value}\r\n"
     if body:
         req += f"Content-Length: {len(body)}\r\n"
     req = req.encode() + b"\r\n" + body
@@ -216,6 +220,21 @@ class ForwardingTests(ProxyTestCase):
 # LRU + TTL cache
 # ---------------------------------------------------------------------------
 class CacheTests(ProxyTestCase):
+    def test_private_request_headers_bypass_cache(self):
+        host = f"127.0.0.1:{self.upstream.port}"
+        for header in ("Authorization", "Cookie", "Cache-Control", "Pragma"):
+            path = f"/request/{header}"
+            self.get(path)
+            http_request(self.port, host, path, headers={header: "private"})
+            self.assertEqual(self.upstream.count(path), 2, header)
+
+    def test_private_response_headers_are_not_cached(self):
+        for header in ("Cache-Control", "Set-Cookie", "Vary", "Pragma"):
+            path = f"/private/{header}"
+            self.get(path)
+            self.get(path)
+            self.assertEqual(self.upstream.count(path), 2, header)
+
     def test_03_cache_hit_skips_upstream(self):
         first = self.get("/cached")
         second = self.get("/cached")

@@ -574,7 +574,13 @@ void *handle_client(int client_socket) {
     sscanf(buffer, "%15s %1023s", method, path);
     char cache_key[1300];
     snprintf(cache_key, sizeof(cache_key), "%s:%d%s", target_host, target_port, path);
-    int cacheable = (strcmp(method, "GET") == 0);
+    char *request_end = strstr(buffer, "\r\n\r\n");
+    size_t request_headers = request_end ? (size_t)(request_end - buffer) + 4 : 0;
+    int cacheable = request_headers && strcmp(method, "GET") == 0 &&
+        !find_header(buffer, request_headers, "Authorization:") &&
+        !find_header(buffer, request_headers, "Cookie:") &&
+        !find_header(buffer, request_headers, "Cache-Control:") &&
+        !find_header(buffer, request_headers, "Pragma:");
 
     // Check Cache
     char *cached_response = NULL;
@@ -649,7 +655,13 @@ void *handle_client(int client_socket) {
     }
 
     // Only cache complete, successful GET responses
-    if (cacheable && status == 200) {
+    char *response_end = full_response ? strstr(full_response, "\r\n\r\n") : NULL;
+    size_t response_headers = response_end ? (size_t)(response_end - full_response) + 4 : 0;
+    if (cacheable && status == 200 && response_headers &&
+        !find_header(full_response, response_headers, "Cache-Control:") &&
+        !find_header(full_response, response_headers, "Set-Cookie:") &&
+        !find_header(full_response, response_headers, "Vary:") &&
+        !find_header(full_response, response_headers, "Pragma:")) {
         cache_put(cache_key, full_response, total_resp_len);
     }
     free(full_response);
